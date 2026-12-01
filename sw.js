@@ -1,6 +1,6 @@
 // Il mio programma — service worker: tiene l'app disponibile anche senza connessione.
 // Quando modifichi un file dell'app, cambia VERSION: gli iPhone scaricheranno la nuova versione.
-const VERSION = '1.1.0';
+const VERSION = '2.0.0';
 const CACHE = `il-mio-programma-${VERSION}`;
 const FILES = [
   './',
