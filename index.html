@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Il mio programma</title>
+  <meta name="description" content="Ore di predicazione e studi biblici: attività svolte e pianificazione mensile.">
+  <meta name="theme-color" content="#F7F2EA">
+  <meta name="color-scheme" content="light">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Il mio programma">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="preload" href="fonts/dm-serif-display-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/nunito-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/style.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body class="tab-home">
+  <div id="app">
+    <main>
+      <section class="view active" id="view-home" data-view="home" aria-label="Home"></section>
+      <section class="view" id="view-calendar" data-view="calendar" aria-label="Calendario"></section>
+      <section class="view" id="view-stats" data-view="stats" aria-label="Riepiloghi"></section>
+    </main>
+
+    <div class="cta-wrap" id="cta-wrap">
+      <button class="btn btn-primary btn-cta" type="button" data-action="new-activity">
+        <span aria-hidden="true">+</span> Registra attività
+      </button>
+    </div>
+
+    <nav class="tabbar" aria-label="Sezioni">
+      <div class="tabbar-inner">
+        <button class="tab" type="button" data-tab="home" aria-current="page">
+          <span class="tab-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.4 12 4l8 6.4V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z"/></svg></span>
+          <span>Home</span>
+        </button>
+        <button class="tab" type="button" data-tab="calendar">
+          <span class="tab-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5.5" width="16" height="14.5" rx="3"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/></svg></span>
+          <span>Calendario</span>
+        </button>
+        <button class="tab" type="button" data-tab="stats">
+          <span class="tab-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 19.5v-6M10 19.5V9M14.5 19.5v-8M19 19.5V5"/></svg></span>
+          <span>Riepiloghi</span>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <div class="backdrop" id="backdrop"></div>
+  <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <div class="sheet-body" id="sheet-body"></div>
+  </div>
+  <div class="dialog-wrap" id="dialog"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <input type="file" id="file-import" accept=".json,application/json,text/plain" hidden>
+
+  <noscript><p class="noscript">Per usare «Il mio programma» attiva JavaScript in Safari.</p></noscript>
+</body>
+</html>

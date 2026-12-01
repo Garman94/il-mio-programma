@@ -1,0 +1,7 @@
+Font inclusi nell'app (sottoinsieme latino, formato WOFF2, da Google Fonts):
+
+- DM Serif Display — Copyright 2014 The DM Serif Display Project Authors (Colophon Foundry)
+- Nunito Sans — Copyright 2016 The Nunito Sans Project Authors (Vernon Adams, Jacques Le Bailly)
+
+Entrambi sono distribuiti con licenza SIL Open Font License 1.1:
+https://openfontlicense.org
