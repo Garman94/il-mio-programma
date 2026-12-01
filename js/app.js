@@ -2,7 +2,7 @@
 import * as L from './logic.js';
 import { loadState, saveState, requestPersistence, LS_KEY, LS_RECOVERY } from './storage.js';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 
 const ICON = {
   chevL: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6 8.5 12l6 6"/></svg>',
@@ -18,6 +18,8 @@ const ICON = {
   share: '<svg class="share-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14.5V3.8M8.2 7.4 12 3.6l3.8 3.8"/><path d="M8.5 10.5H7a2 2 0 0 0-2 2V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5.5a2 2 0 0 0-2-2h-1.5"/></svg>',
   save: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14.5V3.8M8.2 7.4 12 3.6l3.8 3.8"/><path d="M8.5 10.5H7a2 2 0 0 0-2 2V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5.5a2 2 0 0 0-2-2h-1.5"/></svg>',
   restore: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10.5M8 10.8l4 4 4-4"/><path d="M5 19.5h14"/></svg>',
+  target: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4.2"/><circle cx="12" cy="12" r="0.9"/></svg>',
+  house: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.2 12 4.6l8 6.6M6.5 9.4V19.5h11V9.4M10 19.5v-5h4v5"/></svg>',
 };
 
 // ---------- Stato ----------
@@ -48,6 +50,27 @@ const hoursText = (h) => `${fmt(h)} ${h === 1 ? 'ora' : 'ore'}`;
 const daysText = (n) => `${n} ${n === 1 ? 'giorno pianificato' : 'giorni pianificati'}`;
 const studiesText = (n) => (n === 0 ? 'nessuno studio' : `${n} ${n === 1 ? 'studio biblico' : 'studi biblici'}`);
 const isCurrentMonth = (y, m) => { const d = new Date(); return d.getFullYear() === y && d.getMonth() === m; };
+const pctOf = (a, b) => (b > 0 ? Math.min(100, (a / b) * 100) : 0);
+const missing = (h) => `${h <= 1 ? 'manca' : 'mancano'} <strong>${fmt(h)} h</strong>`;
+const ldcLine = (h, countsForGoal = false) => (h
+  ? `<p class="hero-ldc">${ICON.house}<span>+ <strong>${fmt(h)} h</strong> di abbuono LDC${countsForGoal ? ' · vale per l\'obiettivo' : ''}</span></p>` : '');
+
+/** Scritta "in ritardo / in anticipo" (rosso / verde) a partire dallo stato dell'obiettivo. */
+function badgeHTML(st) {
+  if (!st || st.state === 'future') return '';
+  const d = st.diff, a = fmt(Math.abs(d));
+  if (st.state === 'past') {
+    if (d < 0) return `<span class="badge late">Obiettivo mancato di ${a} h</span>`;
+    return `<span class="badge early">${d > 0 ? `Obiettivo superato di ${a} h` : 'Obiettivo raggiunto'}</span>`;
+  }
+  if (d < 0) return `<span class="badge late">Sei in ritardo di ${a} h</span>`;
+  if (d > 0) return `<span class="badge early">Sei in anticipo di ${a} h</span>`;
+  return '<span class="badge even">Sei in pari</span>';
+}
+
+/** Tacca sulla barra: dove dovresti essere oggi per restare in media. */
+const paceMark = (st) => (st && st.state === 'current' && st.expected > 0
+  ? `<i class="pace-mark" style="left:${pctOf(st.expected, st.goal)}%" title="Dove dovresti essere oggi"></i>` : '');
 
 function isStandalone() {
   return window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
@@ -148,17 +171,64 @@ function renderHome() {
   const plan = L.sumPlan(S.plan, mb.start, mb.end);
   const yi = L.yearInfo(y, m, S.settings.yearMode);
   const yDone = L.sumActivities(S.activities, yi.start, yi.end);
-  const pct = plan.hours > 0 ? Math.min(100, (done.hours / plan.hours) * 100) : 0;
+  const today = L.todayYmd();
+  const svc = L.SERVIZI[L.serviceFor(S.service, y, m)];
+  const gs = L.monthGoalStatus(S.activities, S.service, y, m, today);
+  const ygs = L.yearGoalStatus(S.activities, S.service, yi, today);
 
-  let note;
-  if (plan.hours === 0) {
-    note = '<span>Nessuna ora programmata.</span><button class="link" type="button" data-action="go-calendar">Pianifica il mese</button>';
-  } else if (done.hours >= plan.hours) {
-    const extra = done.hours - plan.hours;
-    note = `<span>su <strong>${fmt(plan.hours)} h</strong> programmate</span>
-      <span class="ok">${ICON.check} Programma raggiunto${extra > 0 ? ` (+${fmt(extra)} h)` : ''}</span>`;
+  // Barra e note: con un obiettivo si confronta con l'obiettivo, altrimenti con le ore programmate.
+  let pct, note, planLine = '';
+  const planLink = '<button class="link" type="button" data-action="go-calendar">Pianifica il mese</button>';
+  if (gs) {
+    pct = pctOf(gs.done, gs.goal);
+    const goalTxt = `<span>Obiettivo <strong>${fmt(gs.goal)} h</strong></span>`;
+    if (gs.remaining <= 0) note = `<span class="ok">${ICON.check} Obiettivo di ${fmt(gs.goal)} h raggiunto</span>`;
+    else if (gs.state === 'past') note = `${goalTxt}<span>· fatte <strong>${fmt(gs.done)} h</strong></span>`;
+    else note = `${goalTxt}<span>· ${missing(gs.remaining)}</span>`;
+    planLine = `<p class="hero-sub">${plan.hours
+      ? `<span class="c-sage">${ICON.cal}</span> Programmate nel calendario: <strong>${fmt(plan.hours)} h</strong>`
+      : `Nessuna ora programmata · ${planLink}`}</p>`;
   } else {
-    note = `<span>su <strong>${fmt(plan.hours)} h</strong> programmate</span><span>· mancano <strong>${fmt(plan.hours - done.hours)} h</strong></span>`;
+    pct = pctOf(done.hours, plan.hours);
+    if (plan.hours === 0) {
+      note = `<span>Nessuna ora programmata.</span>${planLink}`;
+    } else if (done.hours >= plan.hours) {
+      const extra = done.hours - plan.hours;
+      note = `<span>su <strong>${fmt(plan.hours)} h</strong> programmate</span>
+        <span class="ok">${ICON.check} Programma raggiunto${extra > 0 ? ` (+${fmt(extra)} h)` : ''}</span>`;
+    } else {
+      note = `<span>su <strong>${fmt(plan.hours)} h</strong> programmate</span><span>· ${missing(plan.hours - done.hours)}</span>`;
+    }
+  }
+
+  // Sezione dell'anno: con il pioniere regolare mostra obiettivo annuale e media mensile necessaria.
+  let yearHTML;
+  if (ygs) {
+    const yNote = ygs.remaining > 0
+      ? `<span>Obiettivo <strong>${fmt(ygs.goal)} h</strong>${ygs.fullYear ? '' : ` da ${L.MESI[ygs.first.m]}`}</span><span>· ${missing(ygs.remaining)}</span>
+         ${ygs.state !== 'past' && ygs.remainingMonths ? `<span class="per-month">Per arrivarci: ${ygs.remainingMonths === 1
+           ? `<strong>${fmt(ygs.remaining)} h</strong> entro fine ${L.MESI[yi.months[11].m]}`
+           : `<strong>${fmt(ygs.perMonth)} h al mese</strong> nei ${ygs.remainingMonths} mesi rimanenti`}</span>` : ''}`
+      : `<span class="ok">${ICON.check} Obiettivo annuale di ${fmt(ygs.goal)} h raggiunto</span>`;
+    yearHTML = `
+      <article class="card hero year-goal">
+        <div class="hero-top"><span class="label label-terra">${ICON.clock} Ore svolte</span>${badgeHTML(ygs)}</div>
+        <div class="hero-value"><span class="stat-value c-terra" id="home-year-hours">${fmt(yDone.hours)}<small>h</small></span><span class="unit">nell'anno</span></div>
+        ${ldcLine(yDone.ldc, true)}
+        <div class="progress">${paceMark(ygs)}<div class="progress-fill" style="width:${pctOf(ygs.done, ygs.goal)}%"></div></div>
+        <p class="hero-note">${yNote}</p>
+      </article>
+      <article class="card stat-row"><span class="label">${ICON.book} Studi biblici nell'anno</span>
+        <span class="stat-value" id="home-year-studies">${yDone.studies}</span></article>`;
+  } else {
+    yearHTML = `
+      <div class="grid-2 tight">
+        <article class="card stat"><span class="label label-terra">${ICON.clock} Ore svolte</span>
+          <span class="stat-value c-terra" id="home-year-hours">${fmt(yDone.hours)}<small>h</small></span>
+          <span class="stat-sub">nell'anno${yDone.ldc ? ` · +${fmt(yDone.ldc)} h LDC` : ''}</span></article>
+        <article class="card stat"><span class="label">${ICON.book} Studi biblici</span>
+          <span class="stat-value" id="home-year-studies">${yDone.studies}</span><span class="stat-sub">nell'anno</span></article>
+      </div>`;
   }
 
   const list = L.sortActivities(S.activities.filter((a) => a.date >= mb.start && a.date <= mb.end));
@@ -166,7 +236,9 @@ function renderHome() {
     const p = L.parseYmd(a.date);
     return `<li><button class="activity" type="button" data-action="edit-activity" data-id="${a.id}" aria-label="Modifica attività di ${L.fmtDateLong(a.date)}">
         <span class="act-date"><span class="d">${p.d}</span><span class="w">${L.GIORNI_ABBR[L.dowMon(p.y, p.m, p.d)]}</span></span>
-        <span class="act-main"><span class="act-hours">${hoursText(a.hours)}</span><span class="act-studies">${studiesText(a.studies)}</span></span>
+        <span class="act-main">${a.hours === 0 && a.ldc
+          ? `<span class="act-hours">${fmt(a.ldc)} h di abbuono LDC</span><span class="act-studies">${studiesText(a.studies)}</span>`
+          : `<span class="act-hours">${hoursText(a.hours)}</span><span class="act-studies">${studiesText(a.studies)}${a.ldc ? ` · +${fmt(a.ldc)} h LDC` : ''}</span>`}</span>
         ${ICON.chev}
       </button></li>`;
   }).join('');
@@ -183,11 +255,15 @@ function renderHome() {
     ${bannersHTML()}
     ${monthNav()}
     <article class="card hero">
-      <span class="label label-terra">${ICON.clock} Ore svolte</span>
+      <div class="hero-top"><span class="label label-terra">${ICON.clock} Ore svolte</span><span id="home-badge">${badgeHTML(gs)}</span></div>
       <div class="hero-value"><span class="big" id="home-hours">${fmt(done.hours)}</span><span class="unit">${done.hours === 1 ? 'ora' : 'ore'} a ${L.MESI[m]}</span></div>
-      <div class="progress" role="progressbar" aria-label="Ore svolte rispetto al programma" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}">
-        <div class="progress-fill" style="width:${pct}%"></div></div>
+      ${ldcLine(done.ldc, Boolean(gs))}
+      <div class="progress" role="progressbar" aria-label="${gs ? "Ore svolte rispetto all'obiettivo" : 'Ore svolte rispetto al programma'}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}">
+        ${paceMark(gs)}<div class="progress-fill" style="width:${pct}%"></div></div>
       <p class="hero-note">${note}</p>
+      ${planLine}
+      <button class="svc-chip" type="button" data-action="open-service" aria-label="Il mio servizio: ${svc.nome}, ${svc.breve}. Cambia">
+        ${ICON.target}<span><strong>${svc.nome}</strong> · ${svc.breve}</span>${ICON.caret}</button>
     </article>
     <div class="grid-2">
       <article class="card stat"><span class="label">${ICON.book} Studi biblici</span>
@@ -197,12 +273,7 @@ function renderHome() {
         <span class="stat-sub">${plan.days ? `${plan.days} ${plan.days === 1 ? 'giorno' : 'giorni'} nel mese` : 'nel mese'}</span></article>
     </div>
     <h2 class="section-title">${yi.label}<span class="aside">${yearSpan}</span></h2>
-    <div class="grid-2 tight">
-      <article class="card stat"><span class="label label-terra">${ICON.clock} Ore svolte</span>
-        <span class="stat-value c-terra" id="home-year-hours">${fmt(yDone.hours)}<small>h</small></span><span class="stat-sub">nell'anno</span></article>
-      <article class="card stat"><span class="label">${ICON.book} Studi biblici</span>
-        <span class="stat-value" id="home-year-studies">${yDone.studies}</span><span class="stat-sub">nell'anno</span></article>
-    </div>
+    ${yearHTML}
     <h2 class="section-title">Attività di ${L.MESI[m]}<span class="aside">${list.length ? `${list.length} ${list.length === 1 ? 'registrazione' : 'registrazioni'}` : ''}</span></h2>
     ${list.length
       ? `<ul class="activity-list">${items}</ul>`
@@ -236,6 +307,7 @@ function renderCalendar() {
       <span class="cal-d">${d}</span>${h ? `<span class="cal-h${ui.animatePlan ? ' pop' : ''}" style="--i:${idx++}">${fmt(h)}<small>h</small></span>` : ''}${done ? '<span class="cal-dot"></span>' : ''}</button>`;
   }
   ui.animatePlan = false;
+  const goal = L.monthGoal(S.service, y, m);
 
   const wTotal = S.weekly.reduce((s, v) => s + v, 0);
   const weeklyBody = wTotal > 0
@@ -255,6 +327,9 @@ function renderCalendar() {
         <div class="stat-value c-sage" id="cal-total">${fmt(plan.hours)}<small>h</small></div>
         <span class="stat-sub">totale di ${L.MESI[m]}</span></div>
       <div class="side"><div class="stat-value" id="cal-days">${plan.days}</div><span class="stat-sub">${plan.days === 1 ? 'giorno' : 'giorni'}</span></div>
+      ${goal ? `<p class="plan-goal" id="cal-goal">${ICON.target}<span>Obiettivo del mese <strong>${fmt(goal)} h</strong> · ${plan.hours >= goal
+        ? 'il programma basta'
+        : `da pianificare ancora <strong>${fmt(goal - plan.hours)} h</strong>`}</span></p>` : ''}
     </article>
     <article class="card cal">
       <div class="cal-week" aria-hidden="true">${L.GIORNI_INIZIALI.map((g) => `<span>${g}</span>`).join('')}</div>
@@ -275,7 +350,14 @@ function renderStats() {
   const yi = L.yearInfo(a.y, a.m, mode);
   const done = L.sumActivities(S.activities, yi.start, yi.end);
   const plan = L.sumPlan(S.plan, yi.start, yi.end);
-  const pct = plan.hours ? (done.hours / plan.hours) * 100 : 0;
+  // Percentuale sul programma: solo nei mesi che hanno ore pianificate.
+  let doneInPlanned = 0;
+  for (const { y, m } of yi.months) {
+    const mb = L.monthBounds(y, m);
+    if (L.sumPlan(S.plan, mb.start, mb.end).hours > 0) doneInPlanned += L.sumActivities(S.activities, mb.start, mb.end).hours;
+  }
+  const pct = plan.hours ? (doneInPlanned / plan.hours) * 100 : 0;
+  const ygs = L.yearGoalStatus(S.activities, S.service, yi, L.todayYmd());
   const nowD = new Date();
   const curKey = L.monthKey(nowD.getFullYear(), nowD.getMonth());
   const dash = '<span class="zero">–</span>';
@@ -289,7 +371,7 @@ function renderStats() {
     return `<button type="button" class="mrow${L.monthKey(y, m) === curKey ? ' current' : ''}" data-action="open-month" data-y="${y}" data-m="${m}"
         aria-label="${L.cap(L.MESI[m])} ${y}: ${fmt(d.hours)} ore svolte, ${fmt(p.hours)} programmate, ${studiesText(d.studies)}">
       <span class="mname">${L.cap(L.MESI[m])}${showYear ? `<small>${y}</small>` : ''}</span>
-      ${d.hours ? `<span class="n-done">${fmt(d.hours)}</span>` : dash}
+      ${d.hours || d.ldc ? `<span class="n-done">${fmt(d.hours)}${d.ldc ? `<small class="n-ldc">+${fmt(d.ldc)} LDC</small>` : ''}</span>` : dash}
       ${p.hours ? `<span class="n-plan">${fmt(p.hours)}</span>` : dash}
       ${d.studies ? `<span class="n-st">${d.studies}</span>` : dash}
       ${p.hours ? `<span class="mbar"><i style="width:${w}%"></i></span>` : ''}
@@ -310,15 +392,20 @@ function renderStats() {
         <div><span class="label label-sage">Programm.</span><div class="stat-value c-sage" id="stats-plan">${fmt(plan.hours)}<small>h</small></div></div>
         <div><span class="label">Studi</span><div class="stat-value" id="stats-studies">${done.studies}</div></div>
       </div>
-      ${plan.hours ? `<div class="progress"><div class="progress-fill" style="width:${Math.min(100, pct)}%"></div></div>
-        <p class="hero-note">Hai svolto il <strong>${Math.round(pct)}%</strong> delle ore programmate nell'anno.</p>` : ''}
+      ${ygs
+        ? `<div class="progress">${paceMark(ygs)}<div class="progress-fill" style="width:${pctOf(ygs.done, ygs.goal)}%"></div></div>
+           <div class="goal-line" id="stats-goal"><span>${ICON.target} Obiettivo <strong>${fmt(ygs.goal)} h</strong>${ygs.fullYear ? '' : ` da ${L.MESI[ygs.first.m]}`}
+           · ${fmt(ygs.done)} h fatte${done.ldc ? ' (LDC incluso)' : ''}</span>${badgeHTML(ygs)}</div>`
+        : plan.hours ? `<div class="progress"><div class="progress-fill" style="width:${Math.min(100, pct)}%"></div></div>` : ''}
+      ${plan.hours ? `<p class="hero-note" id="stats-plan-pct">Nei mesi pianificati hai svolto il <strong>${Math.round(pct)}%</strong> delle ore programmate.</p>` : ''}
+      ${done.ldc ? ldcLine(done.ldc) : ''}
     </article>
     <div class="card mtable">
       <div class="mrow head"><span>Mese</span><span>Svolte</span><span>Progr.</span><span>Studi</span></div>
       ${rows}
-      <div class="mrow total"><span class="mname">Totale</span><span class="n-done">${fmt(done.hours)}</span><span class="n-plan">${fmt(plan.hours)}</span><span class="n-st">${done.studies}</span></div>
+      <div class="mrow total"><span class="mname">Totale</span><span class="n-done">${fmt(done.hours)}${done.ldc ? `<small class="n-ldc">+${fmt(done.ldc)} LDC</small>` : ''}</span><span class="n-plan">${fmt(plan.hours)}</span><span class="n-st">${done.studies}</span></div>
     </div>
-    <p class="stats-note"><strong class="c-terra">Svolte</strong> = attività registrate · <strong class="c-sage">Programmate</strong> = calendario.<br>Tocca un mese per vedere le sue attività.</p>
+    <p class="stats-note"><strong class="c-terra">Svolte</strong> = attività registrate · <strong class="c-sage">Programmate</strong> = calendario.${done.ldc ? '<br>+LDC = abbuono ore LDC, separato dalle ore di predicazione.' : ''}<br>Tocca un mese per vedere le sue attività.</p>
   `;
 }
 
@@ -429,6 +516,12 @@ function openActivitySheet(id) {
       <span class="field-label">Studi biblici</span>
       ${stepperHTML('studies', a ? a.studies : 0, { step: 1, max: L.MAX_STUDI, unit: 'studi', unitOne: 'studio', label: 'studi biblici' })}
     </div>
+    <div class="field" id="ldc-field"${a && a.ldc ? '' : ' hidden'}>
+      <span class="field-label">Abbuono ore LDC</span>
+      ${stepperHTML('ldc', a ? a.ldc || 0 : 0, { label: 'ore di abbuono LDC' })}
+      <p class="hint">Restano separate dalla predicazione, ma contano per l'obiettivo di ore.</p>
+    </div>
+    ${a && a.ldc ? '' : `<button type="button" class="chip chip-add" id="ldc-add" data-action="show-ldc">${ICON.house} Aggiungi abbuono ore LDC</button>`}
     <p class="form-error" id="form-error" hidden></p>
     <button class="btn btn-primary btn-block" type="button" data-action="save-activity">Salva</button>
     ${a ? '<button class="btn btn-quiet btn-block" type="button" data-action="delete-activity">Elimina attività</button>' : ''}
@@ -440,14 +533,15 @@ function saveActivity() {
   const date = $('#act-date', sheetBody).value;
   const hours = L.roundHalf(getStep('hours'));
   const studies = L.clampStudies(getStep('studies'));
+  const ldc = L.roundHalf(getStep('ldc'));
   if (!L.isYmd(date)) return formError('Scegli una data valida.');
-  if (hours === 0 && studies === 0) return formError('Inserisci le ore svolte o almeno uno studio biblico.');
+  if (hours === 0 && studies === 0 && ldc === 0) return formError('Inserisci le ore svolte, uno studio biblico o un abbuono LDC.');
   const wasEdit = Boolean(ui.editingId);
   if (wasEdit) {
     const a = S.activities.find((x) => x.id === ui.editingId);
-    if (a) Object.assign(a, { date, hours, studies });
+    if (a) Object.assign(a, { date, hours, studies, ldc });
   } else {
-    S.activities.push({ id: L.uid(), date, hours, studies, createdAt: new Date().toISOString() });
+    S.activities.push({ id: L.uid(), date, hours, studies, ldc, createdAt: new Date().toISOString() });
   }
   persist();
   const p = L.parseYmd(date);
@@ -455,7 +549,11 @@ function saveActivity() {
   ui.m = p.m;
   closeSheet();
   render();
-  toast(wasEdit ? 'Attività aggiornata' : `Salvato: ${hoursText(hours)}${studies ? ` · ${studiesText(studies)}` : ''}`);
+  const parts = [];
+  if (hours || !ldc) parts.push(hoursText(hours));
+  if (studies) parts.push(studiesText(studies));
+  if (ldc) parts.push(`${fmt(ldc)} h LDC`);
+  toast(wasEdit ? 'Attività aggiornata' : `Salvato: ${parts.join(' · ')}`);
 }
 
 async function deleteActivity() {
@@ -464,7 +562,7 @@ async function deleteActivity() {
   if (!a) return;
   const ok = await ask({
     title: "Eliminare l'attività?",
-    message: `${L.cap(L.fmtDateLong(a.date))}: ${hoursText(a.hours)}, ${studiesText(a.studies)}.`,
+    message: `${L.cap(L.fmtDateLong(a.date))}: ${hoursText(a.hours)}, ${studiesText(a.studies)}${a.ldc ? `, ${fmt(a.ldc)} h LDC` : ''}.`,
     buttons: [
       { label: 'Elimina', value: true, style: 'danger' },
       { label: 'Annulla', value: false, style: 'secondary' },
@@ -490,7 +588,7 @@ function openDaySheet(date) {
     </div>
     <p class="sheet-intro">Ore programmate per questo giorno${S.weekly[dow] ? `<br>Programma settimanale: ${fmt(S.weekly[dow])} h` : ''}</p>
     <div class="field">${stepperHTML('plan', h, { label: 'ore programmate' })}</div>
-    ${dayDone.count ? `<div class="note-done">${ICON.check}<span>Svolte in questo giorno: <strong>${hoursText(dayDone.hours)}</strong>${dayDone.studies ? ` · ${studiesText(dayDone.studies)}` : ''}</span></div>` : ''}
+    ${dayDone.count ? `<div class="note-done">${ICON.check}<span>Svolte in questo giorno: <strong>${hoursText(dayDone.hours)}</strong>${dayDone.studies ? ` · ${studiesText(dayDone.studies)}` : ''}${dayDone.ldc ? ` · ${fmt(dayDone.ldc)} h LDC` : ''}</span></div>` : ''}
     <button class="btn btn-primary btn-block" type="button" data-action="save-day" data-date="${date}">Salva</button>
     ${h ? `<button class="btn btn-quiet btn-block" type="button" data-action="clear-day" data-date="${date}">Cancella le ore di questo giorno</button>` : ''}
   `);
@@ -565,6 +663,41 @@ async function applyWeeklyFlow() {
     label: 'Annulla',
     fn: () => { S.plan = before; persist(); render(); toast('Modifica annullata'); },
   });
+}
+
+function openServiceSheet() {
+  const { y, m } = ui;
+  const cur = L.serviceFor(S.service, y, m);
+  const opts = Object.entries(L.SERVIZI).map(([k, s]) => `
+    <button type="button" class="svc-option${k === cur ? ' on' : ''}" role="radio" aria-checked="${k === cur}" data-action="set-service" data-type="${k}">
+      <span class="svc-radio" aria-hidden="true"></span>
+      <span class="svc-text"><strong>${s.nome}</strong><small>${s.dettaglio}</small></span>
+    </button>`).join('');
+  openSheet('service', `
+    <div class="sheet-head">
+      <button class="btn-text" type="button" data-action="close-sheet">Annulla</button>
+      <h2 id="sheet-title">Il mio servizio</h2><span></span>
+    </div>
+    <p class="sheet-intro">Vale da <strong>${L.MESI[m]} ${y}</strong> in poi, finché non lo cambi.<br>L'obiettivo di ore si imposta da solo.</p>
+    <div class="svc-list" role="radiogroup" aria-label="Tipo di servizio">${opts}</div>
+    <p class="hint">Se fai il pioniere ausiliario solo per un mese, scegli il mese nella Home, imposta «ausiliario» e nel mese dopo rimetti il servizio abituale.</p>
+  `);
+}
+
+function setService(type) {
+  const before = { ...S.service };
+  const beforeMode = S.settings.yearMode;
+  S.service = L.setServiceFrom(S.service, ui.y, ui.m, type);
+  const s = L.SERVIZI[type];
+  let msg = `${s.nome}${type.startsWith('aux') ? ` ${s.mese} h` : ''} da ${L.MESI[ui.m]}`;
+  if (type === 'regolare' && S.settings.yearMode !== 'service') {
+    S.settings.yearMode = 'service'; // le 600 ore si contano sull'anno di servizio
+    msg += ' · anno di servizio attivo';
+  }
+  persist();
+  closeSheet();
+  render();
+  toast(msg, { label: 'Annulla', fn: () => { S.service = before; S.settings.yearMode = beforeMode; persist(); render(); } });
 }
 
 function openSettingsSheet() {
@@ -734,6 +867,12 @@ const actions = {
   'weekly-save': () => { S.weekly = weeklyFromSheet(); persist(); closeSheet(); render(); toast('Programma settimanale salvato'); },
   'weekly-save-apply': () => { S.weekly = weeklyFromSheet(); persist(); closeSheet(); render(); applyWeeklyFlow(); },
   'open-settings': () => openSettingsSheet(),
+  'open-service': () => openServiceSheet(),
+  'set-service': (el) => setService(el.dataset.type),
+  'show-ldc': (el) => {
+    $('#ldc-field', sheetBody).hidden = false;
+    el.remove();
+  },
   'close-sheet': () => closeSheet(),
   'year-mode': (el) => {
     S.settings.yearMode = el.dataset.mode === 'service' ? 'service' : 'calendar';

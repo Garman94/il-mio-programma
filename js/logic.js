@@ -84,17 +84,21 @@ export function monthBounds(y, m) {
   return { start: ymd(y, m, 1), end: ymd(y, m, daysInMonth(y, m)) };
 }
 
-/** Somma ore e studi delle attività con data compresa tra start ed end (inclusi). */
+/**
+ * Somma le attività con data compresa tra start ed end (inclusi).
+ * hours = predicazione, ldc = abbuono ore LDC (tenuto separato), studies = studi biblici.
+ */
 export function sumActivities(list, start, end) {
-  let hours = 0, studies = 0, count = 0;
+  let hours = 0, studies = 0, ldc = 0, count = 0;
   for (const a of list) {
     if (a.date >= start && a.date <= end) {
       hours += a.hours;
       studies += a.studies;
+      ldc += a.ldc || 0;
       count++;
     }
   }
-  return { hours, studies, count };
+  return { hours, studies, ldc, count };
 }
 
 /** Somma le ore programmate (e i giorni con ore > 0) tra start ed end. */
@@ -159,6 +163,89 @@ export function applyWeekly(plan, weekly, y, m, mode = 'overwrite') {
   return { plan: out, changed };
 }
 
+// ---------- Tipo di servizio e obiettivi di ore ----------
+export const SERVIZI = {
+  proclamatore: { nome: 'Proclamatore', dettaglio: 'Nessun obiettivo di ore', breve: 'nessun obiettivo', mese: 0 },
+  aux15: { nome: 'Pioniere ausiliario', dettaglio: '15 ore al mese', breve: '15 h al mese', mese: 15 },
+  aux30: { nome: 'Pioniere ausiliario', dettaglio: '30 ore al mese', breve: '30 h al mese', mese: 30 },
+  regolare: { nome: 'Pioniere regolare', dettaglio: "600 ore l'anno · in media 50 al mese", breve: '50 h al mese', mese: 50 },
+};
+
+/** Servizio valido nel mese (y, m): l'ultima scelta fatta in quel mese o in uno precedente. */
+export function serviceFor(service, y, m) {
+  const key = monthKey(y, m);
+  let best = null;
+  for (const k in service) if (k <= key && (best === null || k > best)) best = k;
+  return best && SERVIZI[service[best]] ? service[best] : 'proclamatore';
+}
+
+export const monthGoal = (service, y, m) => SERVIZI[serviceFor(service, y, m)].mese;
+
+/** Imposta il servizio dal mese (y, m) in poi. Restituisce un NUOVO oggetto. */
+export function setServiceFrom(service, y, m, type) {
+  const out = { ...service };
+  delete out[monthKey(y, m)];
+  if (serviceFor(out, y, m) !== type) out[monthKey(y, m)] = type;
+  return out;
+}
+
+/** Parte del mese già trascorsa, contando i giorni completi (fino a ieri): 0–1; null se il mese è futuro. */
+export function monthElapsed(y, m, today) {
+  const t = parseYmd(today);
+  const cur = t.y * 12 + t.m, x = y * 12 + m;
+  if (x < cur) return 1;
+  if (x > cur) return null;
+  return (t.d - 1) / daysInMonth(y, m);
+}
+
+const roundHalfSigned = (x) => Math.round(x * 2) / 2 + 0; // + 0 evita "-0"
+
+/**
+ * Obiettivo del mese: null se non c'è (proclamatore).
+ * diff > 0 = in anticipo, diff < 0 = in ritardo (rispetto alla media giornaliera; a mese finito, rispetto all'obiettivo).
+ */
+export function monthGoalStatus(activities, service, y, m, today) {
+  const goal = monthGoal(service, y, m);
+  if (!goal) return null;
+  const mb = monthBounds(y, m);
+  const sum = sumActivities(activities, mb.start, mb.end);
+  const done = sum.hours + sum.ldc; // l'abbuono LDC vale per l'obiettivo
+  const f = monthElapsed(y, m, today);
+  const remaining = Math.max(0, goal - done);
+  if (f === null) return { goal, done, remaining, state: 'future', expected: 0, diff: 0 };
+  const state = f === 1 ? 'past' : 'current';
+  const expected = goal * f;
+  return { goal, done, remaining, state, expected, diff: roundHalfSigned(done - (state === 'past' ? goal : expected)) };
+}
+
+/**
+ * Obiettivo annuale (solo se nell'anno c'è almeno un mese da pioniere regolare):
+ * somma degli obiettivi mensili; contano predicazione + abbuono LDC dei mesi che hanno un obiettivo.
+ */
+export function yearGoalStatus(activities, service, yi, today) {
+  let goal = 0, expected = 0, done = 0, hasRegular = false, started = false, remainingMonths = 0, first = null;
+  for (const { y, m } of yi.months) {
+    const g = monthGoal(service, y, m);
+    if (serviceFor(service, y, m) === 'regolare') hasRegular = true;
+    if (!g) continue;
+    if (!first) first = { y, m };
+    goal += g;
+    const mb = monthBounds(y, m);
+    const sum = sumActivities(activities, mb.start, mb.end);
+    done += sum.hours + sum.ldc;
+    const f = monthElapsed(y, m, today);
+    if (f !== null) { expected += g * f; started = true; }
+    if (f === null || f < 1) remainingMonths++;
+  }
+  if (!hasRegular || !goal) return null;
+  const remaining = Math.max(0, goal - done);
+  const state = !started ? 'future' : remainingMonths === 0 ? 'past' : 'current';
+  const diff = state === 'future' ? 0 : roundHalfSigned(done - (state === 'past' ? goal : expected));
+  const perMonth = remainingMonths ? Math.ceil((remaining / remainingMonths) * 2) / 2 : 0;
+  const fullYear = first.y === yi.months[0].y && first.m === yi.months[0].m;
+  return { goal, done, remaining, expected, diff, state, remainingMonths, perMonth, first, fullYear };
+}
+
 export function sortActivities(list) {
   return [...list].sort((a, b) =>
     b.date.localeCompare(a.date) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
@@ -174,6 +261,7 @@ export function emptyState(today = todayYmd()) {
     activities: [],
     plan: {},
     weekly: [0, 0, 0, 0, 0, 0, 0],
+    service: {},
     settings: { yearMode: 'calendar', lastBackup: null, firstUse: today, installHintDismissed: false, backupSnooze: null },
     updatedAt: null,
   };
@@ -186,7 +274,8 @@ export function emptyState(today = todayYmd()) {
 export function normalizeState(raw, today = todayYmd()) {
   if (!raw || typeof raw !== 'object') throw new Error('Formato non valido');
   const src = raw.data && typeof raw.data === 'object' ? raw.data : raw;
-  const hasSomething = Array.isArray(src.activities) || (src.plan && typeof src.plan === 'object') || Array.isArray(src.weekly);
+  const hasSomething = Array.isArray(src.activities) || (src.plan && typeof src.plan === 'object') || Array.isArray(src.weekly)
+    || (src.service && typeof src.service === 'object');
   if (!hasSomething) throw new Error('Il file non contiene dati di Il mio programma');
 
   const st = emptyState(today);
@@ -200,6 +289,7 @@ export function normalizeState(raw, today = todayYmd()) {
       id,
       date: a.date,
       hours: roundHalf(a.hours),
+      ldc: roundHalf(a.ldc),
       studies: clampStudies(a.studies),
       createdAt: typeof a.createdAt === 'string' ? a.createdAt.slice(0, 40) : null,
     });
@@ -211,6 +301,11 @@ export function normalizeState(raw, today = todayYmd()) {
     }
   }
   if (Array.isArray(src.weekly) && src.weekly.length === 7) st.weekly = src.weekly.map(roundHalf);
+  if (src.service && typeof src.service === 'object') {
+    for (const k of Object.keys(src.service)) {
+      if (/^\d{4}-(0[1-9]|1[0-2])$/.test(k) && SERVIZI[src.service[k]]) st.service[k] = src.service[k];
+    }
+  }
 
   const s = src.settings && typeof src.settings === 'object' ? src.settings : {};
   st.settings.yearMode = s.yearMode === 'service' ? 'service' : 'calendar';
@@ -232,6 +327,7 @@ export function backupPayload(state, now = new Date()) {
       activities: state.activities,
       plan: state.plan,
       weekly: state.weekly,
+      service: state.service,
       settings: { yearMode: state.settings.yearMode, firstUse: state.settings.firstUse },
     },
   };
